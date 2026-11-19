@@ -830,3 +830,55 @@ cost $0.23 in total.
 safety mechanism. The `Agent`-input rewrite was never exercised, because the hub happened
 to set the flag itself in those runs. Checking the CLI's own transcript (what was actually
 sent) rather than our intent is what found it.
+
+---
+
+## After the milestones: a mock LLM for development and tests
+
+**Why.** Every live run costs API credit, and many checks in this project were live (UI flows,
+reports, the background fix). The owner asked for a mock for day-to-day work, with the live
+API only at the final stage.
+
+**Choice: mock the Messages API, not the SDK.** A fake `ClaudeSDKClient` would skip almost
+everything that matters: the CLI, the permission flow, hooks and real tool execution. Instead,
+`SCC_LLM_MODE=mock` points the **real** Claude Code CLI at a local server (`scc.mockllm`)
+through `ANTHROPIC_BASE_URL`. Everything except the model's replies is real: delegation, the
+policy, hooks, approvals, MCP tools, the database, reports, chat history and the UI.
+
+**Spike first.** A minimal server answering "OK" proved it before any design: the bundled CLI
+(2.1.325) sent a single `POST /v1/messages?beta=true` (streaming, the fake key) and accepted
+the reply, at $0 in 1.3 s.
+
+**The scripted model (`brain.py`)** reads only the request:
+- **Who is calling:** each prompt's opening line ("You are the **sales analyst**…", "…**chief
+  of staff**"). Spokes are checked first, because their shared rules also mention the chief
+  of staff. A test checks recognition against the *real rendered prompts*, so rewriting a
+  prompt can't silently break the mock.
+- **Hub:** picks specialists by keywords (English and Arabic), adds `report_designer` when
+  the seller asks for a report, and sends "purchase order" requests to the gated tool, so
+  **approvals can be tested at $0**. It answers by quoting the specialists' reports.
+- **Specialists:** call their main tool with sensible parameters (dates from the prompt) and
+  answer with the first rows of the **real** tool result. Mock answers show real numbers.
+- **Consistency test:** every call the mock makes is to a tool that spoke is actually allowed,
+  with input that passes that tool's JSON Schema.
+
+**What the CLI really sends** (found by building this, and worth knowing):
+1. A trailing `role: "system"` message after the user turn.
+2. On a new turn, the seller's message is **merged into the same user message as the previous
+   tool results**, and the previous answer text can come *before* the old tool call in the
+   merged assistant message.
+
+Position-based rules ("the last message has tool results, so it's a follow-up") failed three
+times against these shapes. The robust fix: the mock server **remembers which tool results it
+has already answered** (tool-use ids are unique), so any not-yet-answered result is a
+follow-up and none means a new question. An integration test with two turns (a question, then
+a purchase order) guards it.
+
+**Safety.** In mock mode a fake key replaces the real one (Chainlit loads `.env` into the
+environment, so the override matters), and `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` stops
+the CLI's side traffic. Evals refuse to run in mock mode because they measure the model.
+
+**Tests.** Unit tests cover the brain and the SSE server (event order, `input_json_delta`, zero
+usage, so $0). `@pytest.mark.integration` tests run the **real CLI against the mock**, offline
+in a few seconds: delegation, real tool output, $0, and a purchase order denied by the real
+policy with nothing written.

@@ -86,6 +86,14 @@ def terminal_approval(broker: ApprovalBroker) -> OnRequest:
     return on_request
 
 
+def _mode(runtime: HubRuntime) -> str:
+    return (
+        " [🧪 mock LLM: scripted replies, real tools, $0]"
+        if runtime.settings.llm_mode == "mock"
+        else ""
+    )
+
+
 def print_trace(ev: TraceEvent) -> None:
     if ev.event == "tool_denied":
         print(f"{DIM}   [{ev.agent}] DENIED {ev.tool_name}: {_short(ev.detail or '')}{RESET}")
@@ -94,7 +102,7 @@ def print_trace(ev: TraceEvent) -> None:
 async def run_ask(prompt: str, verbose: bool) -> int:
     runtime = HubRuntime.create()
     async with AgentSession(runtime, on_approval=terminal_approval, on_trace=print_trace) as s:
-        print(f"{DIM}[session {s.session_id}]{RESET}")
+        print(f"{DIM}[session {s.session_id}]{_mode(runtime)}{RESET}")
         async for event in s.ask(prompt):
             render(event, verbose)
         return 1 if (s.last_result and s.last_result.is_error) else 0
@@ -113,7 +121,7 @@ async def run_chat(resume: str | None, verbose: bool) -> int:
         runtime, session_id=session_id, resume=sdk_id, on_approval=terminal_approval,
         on_trace=print_trace,
     ) as s:  # fmt: skip
-        print(f"{DIM}[session {s.session_id}] Type /exit to leave.{RESET}")
+        print(f"{DIM}[session {s.session_id}]{_mode(runtime)} Type /exit to leave.{RESET}")
         while True:
             try:
                 prompt = (await asyncio.to_thread(input, f"\n{BOLD}you>{RESET} ")).strip()

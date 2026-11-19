@@ -44,6 +44,11 @@ def main() -> None:
     p.add_argument("--report", type=Path, default=ROOT / "evals" / "report.md")
     args = p.parse_args()
 
+    if get_settings().llm_mode == "mock" and not args.dry_run:
+        sys.exit(
+            "Evals measure the real model, but SCC_LLM_MODE=mock. Run them with "
+            "SCC_LLM_MODE=live (costs API credit), or use --dry-run (free)."
+        )
     cases = load_cases(args.cases)
     if args.only:
         wanted = set(args.only.split(","))

@@ -198,6 +198,7 @@ def _chat_state(session_id: str | None = None) -> tuple[ChatController, AgentSes
         controller = ChatController(
             ChainlitView(cl.context.session),
             approval_timeout_s=runtime.settings.approval_timeout_s,
+            mock_llm=runtime.settings.llm_mode == "mock",
         )
         session = AgentSession(
             runtime,

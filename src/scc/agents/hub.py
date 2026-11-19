@@ -51,6 +51,22 @@ LAUNCHER = "Agent"  # verified by scripts/check_sdk.py (the CLI also accepts the
 SQL_TOOL = mcp_name("sales", "run_sql")
 
 
+def mock_llm_env() -> dict[str, str]:
+    """Environment that points the Claude Code CLI at the local mock API (scc.mockllm).
+
+    A fake key replaces the real one, so the real key is never sent to the mock, even
+    though Chainlit has loaded .env into os.environ. Non-essential traffic is switched off,
+    so the CLI makes no other network calls.
+    """
+    from scc.mockllm.runner import ensure_running
+
+    return {
+        "ANTHROPIC_BASE_URL": ensure_running(),
+        "ANTHROPIC_API_KEY": "sk-mock-not-a-real-key",
+        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+    }
+
+
 def render_hub_prompt(settings: Settings) -> str:
     template = Template((PROMPTS_DIR / "hub.md").read_text())
     return template.substitute(prompt_variables(settings.as_of_date)).strip() + "\n"
@@ -139,7 +155,9 @@ def build_options(
     # Agent input in can_use_tool did not stop it, so background tasks are switched off for
     # the whole CLI process. The policy still writes run_in_background=False as a 2nd layer.
     env = {"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"}
-    if s.anthropic_api_key:
+    if s.llm_mode == "mock":
+        env.update(mock_llm_env())
+    elif s.anthropic_api_key:
         env["ANTHROPIC_API_KEY"] = s.anthropic_api_key.get_secret_value()
 
     options = ClaudeAgentOptions(

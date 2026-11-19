@@ -40,9 +40,10 @@ def pretty(value: object) -> str:
     return text
 
 
-def footer(num_turns: int, duration_ms: int, cost_usd: float | None) -> str:
+def footer(num_turns: int, duration_ms: int, cost_usd: float | None, mock: bool = False) -> str:
     cost = f"${cost_usd:.4f}" if cost_usd is not None else "cost n/a"
-    return f"{num_turns} turns · {duration_ms / 1000:.1f}s · {cost}"
+    text = f"{num_turns} turns · {duration_ms / 1000:.1f}s · {cost}"
+    return f"{text} · 🧪 mock LLM" if mock else text
 
 
 # Messages for requests that ended without a normal answer (ResultMessage.subtype).

@@ -77,6 +77,12 @@ class Settings(BaseSettings):
     # the real dates.
     data_dates: Literal["recent", "original"] = "recent"
 
+    # "live" calls the Anthropic API (costs credit). "mock" points the Claude Code CLI at a
+    # local fake of the Messages API (scc.mockllm): everything else runs for real, and the
+    # model's replies are scripted. Use mock for development and tests, live for the real
+    # thing (and for evals, which measure the model).
+    llm_mode: Literal["live", "mock"] = "live"
+
     data_dir: Path = PROJECT_ROOT / "data"
     uci_url: str = "https://archive.ics.uci.edu/static/public/502/online+retail+ii.zip"
 

@@ -80,6 +80,7 @@ def create_app(runtime: HubRuntime | None = None, *, mount_ui: bool = True) -> F
             "status": "ok" if healthy else "degraded",
             "version": __version__,
             "as_of": rt.settings.as_of_date.isoformat(),
+            "llm_mode": rt.settings.llm_mode,
             **checks,
         }
         return JSONResponse(body, status_code=200 if healthy else 503)

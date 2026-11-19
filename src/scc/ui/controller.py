@@ -67,8 +67,9 @@ class ChatView(Protocol):
 
 
 class ChatController:
-    def __init__(self, view: ChatView, *, approval_timeout_s: float):
+    def __init__(self, view: ChatView, *, approval_timeout_s: float, mock_llm: bool = False):
         self.view = view
+        self.mock_llm = mock_llm  # adds a "🧪 mock LLM" badge to every footer
         self.approval_timeout_s = approval_timeout_s
         self._spoke_started: dict[str, float] = {}
         self._approval_tasks: set[asyncio.Task] = set()
@@ -119,7 +120,9 @@ class ChatController:
         elif isinstance(event, Finished):
             if event.is_error:
                 await v.notice(render.error_message(event.subtype))
-            await v.footer(render.footer(event.num_turns, event.duration_ms, event.cost_usd))
+            await v.footer(
+                render.footer(event.num_turns, event.duration_ms, event.cost_usd, self.mock_llm)
+            )
             for report in self._reports:
                 await v.show_report(report)
             self._reports.clear()

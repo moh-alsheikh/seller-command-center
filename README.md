@@ -387,6 +387,7 @@ Everything is set through environment variables or `.env`. Defaults are in
 | Variable | Default | Purpose |
 |---|---|---|
 | `ANTHROPIC_API_KEY` | (required) | The only API key the project needs |
+| `SCC_LLM_MODE` | `live` | `mock` = local fake LLM API, $0 (see [Development with the mock LLM](#development-with-the-mock-llm)); `live` = Anthropic API |
 | `SCC_HUB_MODEL` | `claude-sonnet-5-5` | Hub (chief of staff) |
 | `SCC_ANALYST_MODEL` | `claude-sonnet-5-5` | Sales analyst (writes SQL) |
 | `SCC_SPOKE_MODEL` | `claude-haiku-5-5` | The other four specialists |
@@ -403,12 +404,30 @@ Everything is set through environment variables or `.env`. Defaults are in
 
 ---
 
+## Development with the mock LLM
+
+Set `SCC_LLM_MODE=mock` in `.env` to develop and test **without spending API credit**. The
+Claude Code CLI is then pointed (`ANTHROPIC_BASE_URL`) at a small local fake of the Messages
+API (`src/scc/mockllm/`), started automatically by the app.
+
+| Real in mock mode | Scripted in mock mode |
+|---|---|
+| Claude Code CLI, hub/specialist delegation, permission policy, hooks, approvals (Approve/Deny), MCP tools, the database and every number, reports (charts, PDF, Excel), chat history, the UI | The model's wording and choices: specialists are picked by keywords (English and Arabic), each calls its main tool with sensible parameters, and answers quote the real tool results |
+
+- Answers start with "🧪 Mock answer…", the footer shows **🧪 mock LLM**, and `/health`
+  reports `"llm_mode": "mock"`. Cost is $0.
+- Ask for "a report" to get a report; "Create a purchase order for 40 units of 85123A" shows
+  the Approve/Deny flow.
+- The real API key is never sent to the mock (a fake key is used).
+- Evals refuse to run in mock mode (they measure the real model); `--dry-run` still works.
+- Switch to the real model with `SCC_LLM_MODE=live` and a restart.
+
 ## 9. Testing and verification
 
 ### Offline unit tests (free, no network)
 
 ```bash
-uv run pytest        # 302 tests, ~15 seconds
+uv run pytest        # 328 tests incl. integration tests on the mock LLM, ~20 seconds
 make lint            # ruff check + format check
 ```
 

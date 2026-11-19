@@ -48,6 +48,9 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 addopts = "-ra"
+markers = [
+    "integration: runs the real Claude Code CLI against the mock LLM (offline, $0, a few seconds)",
+]
 filterwarnings = [
     # Raised inside DuckDB's own .df(date_as_object=True) (it calls DataFrame.drop(inplace=...)).
     # Not our code; remove this line once DuckDB stops using the deprecated keyword.
