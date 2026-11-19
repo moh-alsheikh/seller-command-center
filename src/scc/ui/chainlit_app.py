@@ -32,7 +32,7 @@ from scc.agents.hub import get_runtime
 from scc.api.app import REPORT_ID
 from scc.runtime.agent_session import AgentSession
 from scc.ui import persistence
-from scc.ui.controller import ChatController
+from scc.ui.controller import REPORT_COMMAND, ChatController, report_mode
 
 log = logging.getLogger(__name__)
 runtime = get_runtime()  # process-wide: settings, stores, read-only tool servers
@@ -216,9 +216,27 @@ def _chat_state(session_id: str | None = None) -> tuple[ChatController, AgentSes
     return controller, session
 
 
+async def show_report_button() -> None:
+    """The "📊 Report" toggle in the message input (a Chainlit command shown as a button).
+
+    persistent=True: once selected it stays on for the next messages until clicked off.
+    Nothing is selected at the start, so new chats give answers only (the seller's choice).
+    """
+    await cl.context.emitter.set_commands([
+        {
+            "id": REPORT_COMMAND,
+            "icon": "chart-column",
+            "description": "Add a report: charts, a printable PDF page and an Excel file",
+            "button": True,
+            "persistent": True,
+        }
+    ])  # fmt: skip
+
+
 @cl.on_chat_start
 async def on_chat_start() -> None:
     _chat_state()  # no CLI process yet: it starts with the first message
+    await show_report_button()
 
 
 @cl.on_chat_resume
@@ -231,6 +249,7 @@ async def on_chat_resume(thread: dict) -> None:
     """
     existing = runtime.store.session_for_thread(thread["id"])
     _chat_state(session_id=existing["id"] if existing else None)
+    await show_report_button()
 
 
 @cl.on_message
@@ -240,7 +259,9 @@ async def on_message(message: cl.Message) -> None:
         if not cl.user_session.get("connected"):
             await session.connect()  # starts the CLI subprocess on first use
             cl.user_session.set("connected", True)
-        async for event in session.ask(message.content):
+        # The "📊 Report" button: selected -> answer + report; not selected -> answer only.
+        mode = report_mode(message.command)
+        async for event in session.ask(message.content, report=mode):
             await controller.handle(event)
         await controller.view.end_text()
     except Exception:

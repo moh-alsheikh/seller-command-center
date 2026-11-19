@@ -11,7 +11,7 @@ Hook callback signature (workshop lesson 3): ``async def hook(input_data, tool_u
     PostToolUse         audit_ok
     PostToolUseFailure  audit_error
     SubagentStart/Stop  tracing                (which spoke ran, for the UI and /trace)
-    UserPromptSubmit    memory_inject          (seller preferences on every turn)
+    UserPromptSubmit    context_inject         (seller preferences + this message's options)
 """
 
 from __future__ import annotations
@@ -22,7 +22,8 @@ from claude_agent_sdk import HookMatcher
 
 from scc.hooks.audit import AuditHooks, TraceEvent
 from scc.hooks.guards import make_hub_guard, make_sql_guard
-from scc.hooks.memory_inject import make_memory_inject
+from scc.hooks.memory_inject import make_context_inject
+from scc.runtime.options import RequestOptions
 from scc.store.app_db import AppStore
 
 __all__ = ["TraceEvent", "build_hooks"]
@@ -36,6 +37,7 @@ def build_hooks(
     sql_tool: str,
     max_rows: int,
     on_trace: Callable[[TraceEvent], None] | None = None,
+    options: RequestOptions | None = None,
 ) -> dict[str, list[HookMatcher]]:
     audit = AuditHooks(store=store, session_id=session_id, on_trace=on_trace)
     return {
@@ -50,5 +52,5 @@ def build_hooks(
         "PostToolUseFailure": [HookMatcher(hooks=[audit.post_tool_use_failure])],
         "SubagentStart": [HookMatcher(hooks=[audit.subagent_start])],
         "SubagentStop": [HookMatcher(hooks=[audit.subagent_stop])],
-        "UserPromptSubmit": [HookMatcher(hooks=[make_memory_inject(store)])],
+        "UserPromptSubmit": [HookMatcher(hooks=[make_context_inject(store, options)])],
     }

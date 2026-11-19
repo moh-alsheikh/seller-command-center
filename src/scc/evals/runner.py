@@ -37,6 +37,7 @@ from scc.evals.cases import ANSWER_SCHEMA, EvalCase, render_case
 from scc.evals.references import compute, sql_column, sql_scalar
 from scc.permissions import ApprovalBroker, auto_policy
 from scc.runtime.events import EventTranslator, Finished, SpokeStarted
+from scc.runtime.options import RequestOptions
 from scc.store.app_db import AppStore
 from scc.tools._common import ToolContext
 
@@ -147,7 +148,9 @@ async def run_case(
 
     broker = ApprovalBroker(store, timeout_s=30)
     broker.on_request = auto_policy(False, "eval")(broker)
-    options, _ = build_options(runtime, session_id=out.session_id, broker=broker)
+    # Evals measure answers, not reports: reports off (cheaper and deterministic).
+    options, _ = build_options(runtime, session_id=out.session_id, broker=broker,
+                               request_options=RequestOptions(report="off"))  # fmt: skip
     options = replace(options, output_format={"type": "json_schema", "schema": ANSWER_SCHEMA})
 
     translator = EventTranslator()

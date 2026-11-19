@@ -49,7 +49,7 @@ plenty of data and no analyst. Every week they have the same kinds of questions:
 | "What should I restock for December, and how many?" | **Inventory planner**: demand history and seasonal forecasts |
 | "What should this cost in euros? Are my bulk prices working?" | **Pricing strategist**: price history, bulk price tiers, live exchange rates |
 | "Write a listing for my best seller." | **Listing writer**: listings built only from real sales facts |
-| "Show me 2026 revenue." | **Report designer**: alongside the answer, a report built for the request, with charts, a printable PDF page and an Excel file |
+| "Show me 2026 revenue." with **📊 Report** on | **Report designer**: alongside the answer, a report built for the request, with charts, a printable PDF page and an Excel file |
 
 A **chief of staff** (the hub agent) sits in front of the specialists. It works out which of
 them a question needs, runs independent ones in parallel, and turns their reports into one
@@ -64,7 +64,8 @@ brief the seller can act on.
   the forecast, or a listing draft saved for later.
 - **Remember standing preferences** ("focus on UK and Germany", "our target margin is 40%")
   across chats.
-- **Build a report on the fly** for data questions: charts chosen for that request (trends,
+- **Build a report on the fly** when the seller switches **📊 Report** on: charts chosen for
+  that request (trends,
   comparisons, rankings, shares, distributions), shown in the chat, with a printable page
   (**Save as PDF**) and an **Excel** download. Every number in a chart comes from the
   database, not from the model. See [Reports](#reports).
@@ -293,9 +294,9 @@ cookies is generated on first start (`data/.chainlit_auth_secret`); set
 
 ### Reports
 
-Ask a data question such as *"2026 revenue"* or *"نتائج مبيعات 2026"* (2026 sales
-results). The chief of staff answers, and in parallel the **report designer** builds a report
-for that request:
+Switch on the **📊 Report** button in the message box, then ask a data question such as
+*"2026 revenue"* or *"نتائج مبيعات 2026"* (2026 sales results). The chief of staff answers, and
+in parallel the **report designer** builds a report for that request:
 
 - **2–4 charts chosen for the question:** trend (line), this year vs last year (grouped
   columns), ranking (horizontal bars), shares (donut) or distribution (histogram)
@@ -324,6 +325,12 @@ net revenue) with links to the full report and the Excel file.
 summary run right to left, the charts left to right, and the footer lists the source of every
 chart's numbers. All three charts here come from curated, tested analytics sources.
 
+**The 📊 Report button** sits next to the message box. It starts **off** in every chat (answer
+only, faster and cheaper) and stays on for later messages once switched on. It is enforced in
+code, not just requested: with it off, the permission policy refuses to start the report
+designer, even if the question says "with a report". In the terminal client, `--report on|off`
+does the same; without the flag the chief of staff decides.
+
 Reports are saved in `data/reports/<id>/`. Their links keep working after the chat is
 reopened (the inline charts don't, because Chainlit has no local file storage).
 
@@ -332,7 +339,7 @@ reopened (the inline charts don't, because Chainlit has no local file storage).
 - *Which customers in the "Can't lose them" segment spent the most, and when did they last order?*
 - *What should I restock for the rest of December? Then draft a purchase order for the top 3.*
 - *What does the Regency Cakestand cost in EUR and USD, and how do its bulk price tiers work?*
-- *Show me 2026 revenue with a report* (or in Arabic: *نتائج مبيعات 2026*)
+- *Show me 2026 revenue* with **📊 Report** on (or in Arabic: *نتائج مبيعات 2026*)
 - *Write a listing for our best-selling product of this year and save it as a draft.*
 - *Remember: our target margin is 40%.*
 
@@ -347,6 +354,7 @@ uv run scc ask "Why did revenue in Germany change last month vs the month before
 uv run scc ask -v "..."          # verbose: also print every specialist tool call
 uv run scc chat                  # multi-turn chat; type /exit to leave
 uv run scc chat --resume <id>    # continue an earlier chat (our id or the SDK session id)
+uv run scc ask --report on "2026 revenue"   # also build a report (off: never; default: hub decides)
 uv run scc sessions              # recent chats with request count and total cost
 ```
 
@@ -416,7 +424,7 @@ API (`src/scc/mockllm/`), started automatically by the app.
 
 - Answers start with "🧪 Mock answer…", the footer shows **🧪 mock LLM**, and `/health`
   reports `"llm_mode": "mock"`. Cost is $0.
-- Ask for "a report" to get a report; "Create a purchase order for 40 units of 85123A" shows
+- Switch **📊 Report** on to get a report; "Create a purchase order for 40 units of 85123A" shows
   the Approve/Deny flow.
 - The real API key is never sent to the mock (a fake key is used).
 - Evals refuse to run in mock mode (they measure the real model); `--dry-run` still works.
@@ -427,7 +435,7 @@ API (`src/scc/mockllm/`), started automatically by the app.
 ### Offline unit tests (free, no network)
 
 ```bash
-uv run pytest        # 328 tests incl. integration tests on the mock LLM, ~20 seconds
+uv run pytest        # 338 tests incl. integration tests on the mock LLM, ~20 seconds
 make lint            # ruff check + format check
 ```
 
@@ -446,7 +454,7 @@ first, so your `.env` never changes their outcome.
 | `uv run python scripts/check_sdk.py` | The SDK behaviours the design relies on (sub-agent tool name, `disallowed_tools` scope, `can_use_tool` inside sub-agents, hook payloads) | ~$0.01 |
 | `uv run scc ask "..."` | The whole agent system from the terminal | ~$0.03-0.10 |
 | `uv run python evals/run_evals.py` | The eval suite: 27 cases (accuracy, routing, safety) graded automatically; see [evals/README.md](evals/README.md) | ~$1.50-4 |
-| `uv run python scripts/ui_e2e.py --url http://127.0.0.1:8000` | Against a running server, like a browser: log in, approve one purchase order and deny another (check that exactly one was written), then reopen the chat and check that the history is restored **and** the agent still remembers it | ~$0.05 |
+| `uv run python scripts/ui_e2e.py --url http://127.0.0.1:8000` | Against a running server, like a browser: log in, approve one purchase order and deny another (check that exactly one was written), then reopen the chat and check that the history is restored **and** the agent still remembers it; finally the **📊 Report** button on (one report) and off (none) | $0 on the mock (skips the memory question), ~$0.10 live |
 
 ---
 

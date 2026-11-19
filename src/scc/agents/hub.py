@@ -40,6 +40,7 @@ from scc.config import Settings, get_settings
 from scc.data.db import resolve_as_of
 from scc.hooks import TraceEvent, build_hooks
 from scc.permissions import ApprovalBroker, ToolPolicy
+from scc.runtime.options import RequestOptions
 from scc.store.app_db import AppStore
 from scc.tools import ToolServer, build_servers, mcp_name, mcp_server_configs
 from scc.tools import actions as actions_tools
@@ -112,9 +113,12 @@ def build_options(
     on_trace: Callable[[TraceEvent], None] | None = None,
     stream_partial: bool = False,
     model: str | None = None,
+    request_options: RequestOptions | None = None,
 ) -> tuple[ClaudeAgentOptions, ToolPolicy]:
     """Options for one chat session, plus its ToolPolicy (kept for tests and inspection)."""
     s = runtime.settings
+    # One object, shared by the policy (enforcement) and the prompt hook (instruction).
+    request_options = request_options or RequestOptions()
 
     # Hub-only servers are built per session, because their tools record the session id.
     actions = actions_tools.build_tools(runtime.tool_ctx, runtime.store, session_id)
@@ -146,6 +150,7 @@ def build_options(
         gated_tools=gated,
         describe=actions_tools.describe_action,
         on_decision=audit_decision,
+        options=request_options,
     )
 
     # Specialists must finish INSIDE the request, so the answer contains their results.
@@ -175,6 +180,7 @@ def build_options(
             sql_tool=SQL_TOOL,
             max_rows=runtime.tool_ctx.max_rows,
             on_trace=on_trace,
+            options=request_options,
         ),
         permission_mode="default",
         setting_sources=[],

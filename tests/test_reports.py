@@ -74,6 +74,14 @@ def test_compare_previous_year(con):
     assert nov["2010"] == pytest.approx(20.0)  # Nov 2010: the UK mug order
 
 
+def test_compare_previous_year_with_no_earlier_data(con):
+    """The first year of the data has nothing to compare with: an empty series, not a crash."""
+    ds = sources.fetch_dataset(con, AS_OF, {"source": "revenue_trend", "params": {
+        "start": "2010-11-01", "end": "2010-12-31", "compare_previous_year": True}})  # fmt: skip
+    assert ds.y == ["2010", "2009"] and len(ds.df) == 2
+    assert ds.df["2009"].isna().all()
+
+
 @pytest.mark.parametrize(
     "data,message",
     [

@@ -181,13 +181,13 @@ def reply(request: dict, answered: set[str] | None = None) -> list[dict]:
 
 
 def wants_report(context: str, seller_text: str) -> bool:
-    """Report ON/OFF from <request_options> (anywhere in the context); otherwise (auto) only
-    when the seller's own words ask for a report. The CLI's own context text mentions
-    "report" too, so auto mode must not scan everything."""
-    if "Report: ON" in context:
-        return True
-    if "Report: OFF" in context:
-        return False
+    """Report ON/OFF from the LATEST <request_options> block (the CLI resends earlier turns, so
+    an old "Report: ON" can still be in the context); otherwise (auto) only when the seller's
+    own words ask for a report. The CLI's own context text mentions "report" too, so auto
+    mode must not scan everything."""
+    on, off = context.rfind("Report: ON"), context.rfind("Report: OFF")
+    if on != off:  # at least one is present; the later one wins
+        return on > off
     lowered = seller_text.lower()
     return any(w in lowered for w in REPORT_WORDS)
 

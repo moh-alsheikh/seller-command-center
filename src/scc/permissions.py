@@ -12,6 +12,7 @@ permission model is one short, testable function:
     tool                                  hub (agent_id None)       a spoke (agent_id set)
     -----------------------------------   -----------------------   ----------------------
     Agent / Task (start a sub-agent)      allow, always foreground  deny (no nesting)
+      ... starting report_designer        deny when the seller switched reports off
     read-only data tools (mcp__sales__..) DENY: rule 1, delegate    allow
     memory tools                          allow                     deny
     write tools (save_listing_draft, ..)  ASK THE SELLER            deny (rule 2)
@@ -37,11 +38,13 @@ from typing import Any
 
 from claude_agent_sdk import PermissionResultAllow, PermissionResultDeny, ToolPermissionContext
 
+from scc.runtime.options import RequestOptions
 from scc.store.app_db import AppStore
 
 log = logging.getLogger(__name__)
 
-LAUNCHER_TOOLS = frozenset({"Agent", "Task"})  # the CLI reports "Agent"; "Task" is the old name
+LAUNCHER_TOOLS = frozenset({"Agent", "Task"})
+REPORT_SPOKE = "report_designer"  # the CLI reports "Agent"; "Task" is the old name
 
 
 @dataclass(frozen=True)
@@ -139,6 +142,7 @@ class ToolPolicy:
     gated_tools: frozenset[str]  # hub-only write tools that need the seller's approval
     describe: Callable[[str, dict], str]  # human summary of a gated action
     on_decision: Callable[[str, str, str], None] | None = None  # (tool, verdict, reason) for audit
+    options: RequestOptions = field(default_factory=RequestOptions)  # the seller's choices
     denials: list[str] = field(default_factory=list)
 
     @classmethod
@@ -152,9 +156,11 @@ class ToolPolicy:
         gated_tools: Iterable[str],
         describe: Callable[[str, dict], str],
         on_decision: Callable[[str, str, str], None] | None = None,
+        options: RequestOptions | None = None,
     ) -> ToolPolicy:
         return cls(session_id, broker, frozenset(spoke_tools), frozenset(hub_tools),
-                   frozenset(gated_tools), describe, on_decision)  # fmt: skip
+                   frozenset(gated_tools), describe, on_decision,
+                   options or RequestOptions())  # fmt: skip
 
     def _deny(self, tool_name: str, message: str) -> PermissionResultDeny:
         self.denials.append(tool_name)
@@ -170,6 +176,12 @@ class ToolPolicy:
         if tool_name in LAUNCHER_TOOLS:
             if in_spoke:
                 return self._deny(tool_name, "Specialists cannot start other agents.")
+            # The seller's "📊 Report" choice, enforced: with reports off, no report designer.
+            if tool_input.get("subagent_type") == REPORT_SPOKE and self.options.report == "off":
+                return self._deny(
+                    tool_name,
+                    "The seller switched reports off for this message. Answer without a report.",
+                )
             # ALWAYS force a foreground run, by writing run_in_background=False explicitly.
             # Two live findings: (1) the hub sometimes sets run_in_background=true; (2) when
             # the hub leaves the field out, this CLI version runs the agent in the background

@@ -107,7 +107,10 @@ def revenue_trend(con, as_of: date, p: dict) -> Dataset:
         raise ToolInputError("compare_previous_year needs a start date.")
     prev = revenue_summary(con, as_of, start=_shift_year(start, -1), end=_shift_year(end, -1),
                            group_by="month", country=country)  # fmt: skip
-    prev["period"] = [_shift_year(d, 1) for d in prev["period_or_group"]]
+    # dtype=object keeps the merge key a date even when the previous year has no data (the
+    # first year of the dataset); an empty list would become float64 and the merge would fail.
+    prev["period"] = pd.Series([_shift_year(d, 1) for d in prev["period_or_group"]],
+                               index=prev.index, dtype=object)  # fmt: skip
     current_label, previous_label = f"{start.year}", f"{start.year - 1}"
     if start.year != end.year:
         current_label, previous_label = "selected period", "one year earlier"

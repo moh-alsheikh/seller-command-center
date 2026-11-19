@@ -99,16 +99,16 @@ def print_trace(ev: TraceEvent) -> None:
         print(f"{DIM}   [{ev.agent}] DENIED {ev.tool_name}: {_short(ev.detail or '')}{RESET}")
 
 
-async def run_ask(prompt: str, verbose: bool) -> int:
+async def run_ask(prompt: str, verbose: bool, report: str = "auto") -> int:
     runtime = HubRuntime.create()
     async with AgentSession(runtime, on_approval=terminal_approval, on_trace=print_trace) as s:
         print(f"{DIM}[session {s.session_id}]{_mode(runtime)}{RESET}")
-        async for event in s.ask(prompt):
+        async for event in s.ask(prompt, report=report):
             render(event, verbose)
         return 1 if (s.last_result and s.last_result.is_error) else 0
 
 
-async def run_chat(resume: str | None, verbose: bool) -> int:
+async def run_chat(resume: str | None, verbose: bool, report: str = "auto") -> int:
     runtime = HubRuntime.create()
     session_id = sdk_id = None
     if resume:
@@ -130,7 +130,7 @@ async def run_chat(resume: str | None, verbose: bool) -> int:
             if prompt in ("/exit", "/quit"):
                 break
             if prompt:
-                async for event in s.ask(prompt):
+                async for event in s.ask(prompt, report=report):
                     render(event, verbose)
     return 0
 
@@ -157,14 +157,21 @@ def main(argv: list[str] | None = None) -> None:
     p_chat = sub.add_parser("chat", help="multi-turn chat")
     p_chat.add_argument("--resume", help="session id to continue (ours or the SDK's)")
     p_chat.add_argument("-v", "--verbose", action="store_true")
+    for p in (p_ask, p_chat):
+        p.add_argument(
+            "--report",
+            choices=["auto", "on", "off"],
+            default="auto",
+            help="add a report with charts (on), never (off), or let the hub decide (auto)",
+        )
 
     sub.add_parser("sessions", help="list recent sessions")
 
     args = parser.parse_args(argv)
     if args.command == "ask":
-        code = asyncio.run(run_ask(args.prompt, args.verbose))
+        code = asyncio.run(run_ask(args.prompt, args.verbose, args.report))
     elif args.command == "chat":
-        code = asyncio.run(run_chat(args.resume, args.verbose))
+        code = asyncio.run(run_chat(args.resume, args.verbose, args.report))
     else:
         code = list_sessions()
     sys.exit(code)

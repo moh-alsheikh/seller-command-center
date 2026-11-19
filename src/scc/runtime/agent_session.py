@@ -35,6 +35,7 @@ from scc.agents.hub import HubRuntime, build_options
 from scc.hooks import TraceEvent
 from scc.permissions import ApprovalBroker, OnRequest, ToolPolicy
 from scc.runtime.events import Event, EventTranslator, Finished
+from scc.runtime.options import ReportMode, RequestOptions
 
 log = logging.getLogger(__name__)
 
@@ -84,6 +85,7 @@ class AgentSession:
         self._client_factory = client_factory
         self._client: Any = None
         self.policy: ToolPolicy | None = None
+        self.request_options = RequestOptions()  # the seller's per-message choices
         self.last_result: Finished | None = None
 
     async def connect(self) -> None:
@@ -95,11 +97,15 @@ class AgentSession:
             on_trace=self._on_trace,
             stream_partial=self._stream_partial,
             model=self._model,
+            request_options=self.request_options,
         )
         self._client = self._client_factory(options=options)
         await self._client.connect()
 
-    async def ask(self, prompt: str) -> AsyncIterator[Event]:
+    async def ask(self, prompt: str, *, report: ReportMode = "auto") -> AsyncIterator[Event]:
+        """Ask one question. ``report``: "on"/"off" from the UI's Report button; "auto" lets
+        the hub decide (terminal and API default)."""
+        self.request_options.report = report
         if self._client is None:
             raise RuntimeError("Call connect() before ask().")
         translator = EventTranslator(stream_partial=self._stream_partial)

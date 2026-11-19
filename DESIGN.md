@@ -882,3 +882,45 @@ the CLI's side traffic. Evals refuse to run in mock mode because they measure th
 usage, so $0). `@pytest.mark.integration` tests run the **real CLI against the mock**, offline
 in a few seconds: delegation, real tool output, $0, and a purchase order denied by the real
 policy with nothing written.
+
+## After the milestones: the "📊 Report" button
+
+**Why.** A report costs extra time and money (one more specialist, often Sonnet), and the
+model guessed when to make one. The seller asked to choose per message: report with graphs,
+or just the answer. Choices made with the seller: a **toggle button in the message box**,
+**off means answer only, enforced in code**, and every new chat starts **off**.
+
+**The button** is a Chainlit *command* registered with `button: True, persistent: True` (in
+`on_chat_start` and `on_chat_resume`). Chainlit shows it as a toggle next to the input and
+sends its id on each message (`message.command == "Report"`). `report_mode()` in
+`ui/controller.py` turns that into `"on"` or `"off"`.
+
+**One option object, two jobs.** `RequestOptions` (`runtime/options.py`) holds the choice
+(`"on" | "off" | "auto"`). `AgentSession` creates **one** per chat, passes the same object to
+`build_options`, and updates it in `ask(prompt, report=...)` before each question. So the
+policy and the hook built at connect time always see the current message's choice. A test
+checks that the policy holds that very object.
+
+| Layer | What it does | Why it's needed |
+|---|---|---|
+| **Instruction:** the `UserPromptSubmit` hook (`make_context_inject`) | Adds `<request_options>Report: ON/OFF…</request_options>` after the saved preferences | Tells the hub what to do, so it plans the turn right (ON: start `report_designer` in the same turn as the answering specialist) |
+| **Enforcement:** `ToolPolicy` (`can_use_tool`) | With `off`, **denies** `Agent` when `subagent_type == "report_designer"` | The model can ignore an instruction; the policy can't be ignored. Same principle as rules 1 and 5 |
+
+`"auto"` (no block, no denial) keeps the old behaviour, where the hub decides, for the
+terminal client without `--report` and the API. Evals pin `"off"`, so their cost and
+grading don't depend on reports.
+
+**Found by the mock integration test.** The test asks with the button on, then (same chat)
+off with "with a report please" in the text. Two things surfaced at $0:
+1. The CLI resends earlier turns, so the old "Report: ON" block was still in the context
+   on the second question. The mock now follows the *latest* block, as a model would.
+2. A real bug in reports: "this year vs last year" crashed when the earlier year had no data
+   (the first year of the dataset). The empty series' date column became `float64` and
+   the merge failed. It is now built with `dtype=object`, and a regression test covers it.
+
+**Checked in the UI** with `scripts/ui_e2e.py` on the mock ($0): the button on made exactly
+one report; off made none, even when the question asked for one in words.
+
+**Known limit (not new):** the inline Plotly charts aren't restored when a chat is reopened.
+Chainlit's SQL data layer needs blob storage for elements and logs "No blob_storage_client is
+configured". The report links in the message are restored, and the report page keeps working.

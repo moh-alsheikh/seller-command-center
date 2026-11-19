@@ -161,6 +161,18 @@ class ChatController:
                 await self.view.notice("Declined. Nothing was changed.")
 
 
+REPORT_COMMAND = "Report"  # the id of the "📊 Report" button in the message input
+
+
+def report_mode(command: str | None) -> str:
+    """The Report button's state for one message: "on" when selected, otherwise "off".
+
+    The UI always sends an explicit choice (new chats start with the button off); "auto" is
+    only for the terminal and the API.
+    """
+    return "on" if command == REPORT_COMMAND else "off"
+
+
 def report_from_result(event: ToolReturned) -> dict | None:
     """The report described by a successful create_report result, or None.
 

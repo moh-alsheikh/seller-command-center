@@ -1,4 +1,6 @@
-"""Headless end-to-end check of the web UI, over Chainlit's real protocol (LIVE, ~$0.05).
+"""Headless end-to-end check of the web UI, over Chainlit's real protocol.
+
+Cost: $0 with SCC_LLM_MODE=mock (scripted replies, everything else real); about $0.10 live.
 
 Start the server first, then run this:
 
@@ -12,7 +14,10 @@ It behaves like a browser:
   3. checks through the JSON API that exactly one new purchase order exists,
   4. (with login + history) disconnects, REOPENS the same chat as a fresh connection, checks
      that Chainlit restored the history, and asks a follow-up that can only be answered if
-     the agent remembers the earlier conversation (SDK resume=).
+     the agent remembers the earlier conversation (SDK resume=; live mode only, because the
+     mock has no memory),
+  5. asks the same question with the "📊 Report" button on and then off, and checks that
+     exactly one new report was made (the button is sent as the message's ``command``).
 
 Why it exists: approvals are shown from the SDK's can_use_tool callback (outside Chainlit's
 handler), and resuming spans three stores (Chainlit thread, our session, the SDK session).
@@ -41,6 +46,7 @@ DENY = (
     "Create a draft purchase order for 7 units of 22423, reason 'UI e2e deny test'. "
     "I am explicitly asking for it; no analysis needed."
 )
+REPORT_QUESTION = "What was our revenue this year?"
 FOLLOW_UP = (
     "Earlier in this chat I approved one purchase order. How many units were in it? "
     "Reply with just the number."
@@ -111,9 +117,12 @@ class Chat:
         )  # fmt: skip
         await self.client.emit("connection_successful")  # on_chat_start or on_chat_resume
 
-    async def ask(self, text: str, answer: str = "approve", timeout_s: float = 240) -> str:
+    async def ask(
+        self, text: str, answer: str = "approve", timeout_s: float = 240, command: str | None = None
+    ) -> str:
+        """Send a message. ``command="Report"`` = the 📊 Report button is switched on."""
         self.answer, self.done = answer, asyncio.Event()
-        print(f"\n> {text[:75]}...")
+        print(f"\n> {text[:75]}..." + (f"  [{command} on]" if command else ""))
         await self.client.emit(
             "client_message",
             {
@@ -124,6 +133,7 @@ class Chat:
                     "type": "user_message",
                     "output": text,
                     "createdAt": datetime.now(UTC).isoformat(),
+                    "command": command,
                 },
                 "fileReferences": None,
             },
@@ -144,11 +154,15 @@ def login(url: str, user: str, password: str) -> str:
     return "; ".join(f"{k}={v}" for k, v in r.cookies.items())
 
 
-def purchase_orders(url: str, token: str | None) -> list[dict]:
-    """Newest first (the API orders by id descending)."""
+def api_list(url: str, token: str | None, path: str) -> list[dict]:
+    """GET a list from the JSON API (newest first)."""
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     with httpx.Client(base_url=url, timeout=10, headers=headers) as api:
-        return api.get("/api/purchase-orders").json()
+        return api.get(path).json()
+
+
+def purchase_orders(url: str, token: str | None) -> list[dict]:
+    return api_list(url, token, "/api/purchase-orders")
 
 
 async def run(url: str) -> int:
@@ -184,11 +198,26 @@ async def run(url: str) -> int:
         restored = reopened.resumed_steps or []
         print(f"\nreopened thread {thread_id[:8]}...: {len(restored)} steps restored")
         checks["history restored on reopen"] = len(restored) >= 4
-        answer = await reopened.ask(FOLLOW_UP)
-        checks["agent remembers after reopen (answer 12)"] = "12" in answer
+        if s.llm_mode == "live":
+            answer = await reopened.ask(FOLLOW_UP)
+            checks["agent remembers after reopen (answer 12)"] = "12" in answer
+        else:
+            print("  (mock LLM: skipping the memory question; the mock has no memory)")
         await reopened.close()
     else:
         print("\n(login/history off: skipping the reopen check)")
+
+    # --- 5: the 📊 Report button ------------------------------------------------------------
+    reports_before = len(api_list(url, token, "/api/reports"))
+    chat = Chat(url, cookie)
+    await chat.open()
+    await chat.ask(REPORT_QUESTION, command="Report")
+    made_by_on = len(api_list(url, token, "/api/reports")) - reports_before
+    await chat.ask(REPORT_QUESTION + " Please include a report.")  # words ask, button is off
+    made_by_off = len(api_list(url, token, "/api/reports")) - reports_before - made_by_on
+    await chat.close()
+    checks["Report button on: one report made"] = made_by_on == 1
+    checks["Report button off: no report (even if asked in words)"] = made_by_off == 0
 
     print()
     for name, ok in checks.items():
