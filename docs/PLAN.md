@@ -105,6 +105,7 @@ About 25 cases, run with `query()` + structured output `{answer, value, unit, sp
 5. **Seller UI and API:** AgentSession runtime, Chainlit app (streaming, steps, approval buttons, starters), FastAPI with Chainlit mounted.
 6. **Evals:** cases, runner, report.
 7. **Docker and docs:** Dockerfile, compose, README (quick start, demo script, screenshots placeholder), DESIGN.md (architecture, the 6 rules, trade-offs, what I'd do next in production).
+8. **Background reports (planned 2026-11-19):** the hub answers as soon as the answering specialist finishes; the app builds the report as a background job and posts it into the chat when ready. Full plan below.
 
 ### Progress tracker
 Update this table when a milestone starts or finishes. A commit can't contain its own hash, so each row's hash is added when the next milestone starts. Status: ⬜ not started · 🟡 in progress · ✅ done.
@@ -121,6 +122,113 @@ Update this table when a milestone starts or finishes. A commit can't contain it
 | + | Fresh demo dates | ✅ | 2026-11-18 | `cfb9459` | 269 pass | Real data shifted by whole weeks to end on the most recent Friday (built 2026-11-18: 2024-11-05 → 2026-11-13, shift 5453 days; totals unchanged); "today" read from `dataset_info`; prompts, UI and evals date-relative; 2011 chats archived to `data/archive-2011/`; eval report reset to 27 pending |
 | + | On-the-fly reports | ✅ | 2026-11-18 | `a881353`, `971d25a` | 302 pass | 6th spoke `report_designer`; `create_report` spec: curated sources or guarded SQL (numbers from code); Plotly charts in chat; HTML report with browser Save-as-PDF; Excel; Arabic RTL; checked with headless Chrome screenshots + PDF print (3 layout bugs fixed). **Live UI check PASS** ("Show me 2026 revenue." $0.057, 2 charts; "نتائج مبيعات 2026" $0.100, 3 charts, Arabic report) |
 | + | Fix: background specialists | ✅ | 2026-11-18 | `fix:` commit | 304 pass | Seller's chat ended with "still running": the CLI auto-backgrounded sub-agents ("Async agent launched"); the M4 input rewrite never stopped it. Now `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` + policy layer. Replayed live: 0 async launches, full answer + report in one turn |
+| 8 | Background reports | ⬜ | | | | Planned 2026-11-19: app-level report jobs (`request_report` hub tool, in-process job runner, post-when-ready, delivery fallback). See "Milestone 8 plan" below |
+
+## Milestone 8 plan: background reports
+
+### Why
+Today the hub waits for both the answering specialist and the `report_designer`. Requests
+with a report take 23–41 s. Building the report itself takes about 0.4 s; the wait is the
+designer's thinking (about 10–20 s, in parallel). The goal is to **answer as soon as the
+facts are ready (about 15–20 s) and deliver the report a few seconds later**, without ever
+losing a result.
+
+Background work is safe here only if **the app**, not the agent engine, owns it. The CLI's own
+background agents are switched off (`CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`) because their
+results only arrived on the seller's *next* message. In this milestone, an app-level job
+writes its result into the chat itself, so nothing waits for another message.
+
+### Design
+```
+seller ─▶ hub ──Agent──▶ sales_analyst (foreground, as today)
+            └─request_report(question, period, language)  ← new hub tool, returns at once
+                     │
+                     ▼  app job (asyncio task, own query())
+              report designer agent ─create_report─▶ data/reports/<id>/
+                     │
+                     ▼  when done: post into the chat (same mechanism as approvals)
+              "📊 <title> · Open report · Save as PDF · Excel"
+```
+
+1. **`request_report` hub tool** (`tools/report_jobs.py`, a per-session server like
+   `memory`). Input: the seller's exact question, the period and the language. It **does not
+   read data**; it only queues a job and returns `{"job_id", "status": "queued"}` at once.
+   Rule 1 holds (the hub still has no data tools). `ToolPolicy` treats it like memory: allowed
+   for the hub, denied for spokes, no approval needed (it changes nothing in the shop).
+2. **The report designer becomes an app-run agent**, not a hub sub-agent. A new
+   `agents/report_agent.py: build_report_options(runtime, session_id)` reuses the existing
+   prompt (`render_prompt("report_designer", as_of)`), the same two tools (`describe_schema`,
+   `create_report`), and the same `ToolPolicy`, hooks (SQL guard, audit),
+   `setting_sources=[]`, `strict_mcp_config` and background-off env. It has its own limits:
+   `max_turns=12` and `max_budget_usd=0.30`. Each job is one independent `query()`, matching
+   the project's rule: `ClaudeSDKClient` for conversations, `query()` for one-off tasks.
+   `report_designer` is removed from the hub's `agents`.
+3. **Job runner** (`runtime/jobs.py: ReportJobs`, one per process):
+   - `submit()` starts an `asyncio` task
+   - a concurrency semaphore (`SCC_MAX_REPORT_JOBS`, default 2) and a timeout
+     (`SCC_REPORT_TIMEOUT_S`, default 180)
+   - status in a new SQLite table `report_jobs` (id, session_id, status
+     queued→running→done|failed, report_id, error, cost_usd, created/finished,
+     `delivered_at`)
+   - job cost recorded in `requests`, so session cost stays complete
+   - app shutdown (FastAPI lifespan) cancels running jobs and marks them `failed: shutdown`
+4. **Delivery into the chat** (`ui/`):
+   - When a job is queued, post "⏳ Building your report…".
+   - When it finishes, update that message into the normal report message (charts plus
+     PDF/Excel links, the existing `show_report`), using `init_ws_context(session)` exactly
+     like the Approve/Deny buttons.
+   - Chainlit saves messages to the chat history as they are sent, even if the tab was
+     closed (sessions live 1 h after disconnect), so a reopened chat shows the report.
+   - **Fallback:** if the chat session no longer exists, the job stays `done` with
+     `delivered_at` empty. On the seller's next visit to that chat (`on_chat_resume` /
+     `on_message`), undelivered reports are posted first.
+   - Failures post "⚠️ The report couldn't be built" with a short reason; details go to the
+     log and audit.
+5. **Hub prompt:** for data questions, call `request_report` **in the same turn** as
+   delegating to the answering specialist, answer as soon as the facts arrive, and say (in
+   the seller's language) that the report will appear below shortly. Never wait for it.
+6. **CLI and evals:**
+   - `scc ask` waits for the session's pending jobs before exiting and prints the report URL.
+   - The eval runtime disables jobs: `request_report` returns "reports are disabled in
+     evals", so evals stay cheap and deterministic.
+7. **API:** `GET /api/report-jobs` and job status in `GET /api/sessions/{id}/trace`.
+
+### Trade-offs, to record in DESIGN.md
+- **In-process jobs (`asyncio`):** simple and enough for one instance. A multi-instance
+  deployment would use a real queue (Arq/Redis, Celery, or Postgres `LISTEN/NOTIFY`), the
+  same caveat as the approval futures.
+- **A separate `query()` per report** costs a little more than a sub-agent (the system
+  prompt is not shared with the hub's context), and in exchange it is independent of the
+  hub's turn.
+- **Job durability:** jobs are not resumed after a restart (they are marked failed). The
+  seller can simply ask again.
+
+### Tests (offline)
+- **Job runner,** with a fake `query_fn` (the eval-runner pattern):
+  - the queued→running→done path records `report_id` and cost
+  - a timeout becomes `failed`; an exception becomes `failed` and the next job still runs
+  - the concurrency cap holds
+  - shutdown cancels running jobs
+- **`request_report`:** returns at once; the policy allows it for the hub and denies it for
+  spokes; `report_designer` is no longer among the hub's agents.
+- **Delivery:**
+  - the placeholder is turned into the report message
+  - the failure message is posted on errors
+  - undelivered reports are posted on resume, and `delivered_at` is set exactly once
+- **Hub prompt:** renders, and mentions `request_report` and the seller's language.
+
+### Verification
+1. `uv run pytest` and `ruff` are clean.
+2. Live (ask first, about $0.15–0.25): in the UI, *"2026 revenue"* and *"نتائج مبيعات 2026"*.
+   Expect the answer **before** the report (time both), then the report message in the same
+   chat with working links. Close the tab before the report finishes, then reopen the chat:
+   the report is there.
+3. `scripts/ui_e2e.py` gains a check: the answer's footer arrives before the report message.
+4. Docs: DESIGN.md section, README (Reports: "arrives a few seconds after the answer"),
+   tracker and CLAUDE.md. One local commit; push only when asked.
+
+### Size
+Medium, about the size of the approval mechanism: around 5 new or changed modules plus tests.
 
 ## Assumptions to verify early (`scripts/check_sdk.py`, milestone 4)
 - The name of the sub-agent launcher tool when `tools=[...]` restricts built-ins (`"Task"` vs `"Agent"`). The script checks which one starts a spoke.

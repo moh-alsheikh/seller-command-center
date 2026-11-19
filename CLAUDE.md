@@ -15,6 +15,7 @@ This file gives a new chat everything it needs. **The full approved plan is in [
 - [x] 5. Seller UI (Chainlit) and FastAPI with Chainlit mounted
 - [x] 6. Evals (harness; 25 of 27 cases pending a live run) (`query()` + `output_format`), report
 - [x] 7. Docker, compose, README, DESIGN.md
+- [ ] 8. Background reports (planned 2026-11-19; see PLAN.md "Milestone 8 plan"): `request_report` hub tool + app-level job runner that posts the report into the chat when ready
 
 ## What this project is
 A **portfolio project** demonstrating production-level use of the **Claude Agent SDK (Python)** for job applications. The user is studying for the **CCAR-F (Claude Certified Architect – Foundations)** certification and has just finished an Agent SDK workshop.
