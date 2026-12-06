@@ -189,6 +189,36 @@ Nothing is written until the seller clicks. If they deny, the hub says so and do
 How a request flows, including where approvals and audit records come from, is covered
 milestone by milestone in [DESIGN.md](DESIGN.md).
 
+### Data model
+
+The app keeps its data in three database files under `data/`. The only link between them is
+`sessions.chainlit_thread_id`. The full page with notes is
+[docs/database-diagram.html](docs/database-diagram.html) (download it and open it in a browser).
+
+**app.sqlite: the app's own records.** Every chat is one row in `sessions`, and the other
+tables point back to it by `session_id`. The only enforced foreign keys are the
+`approval_id` columns on the two write tables. No draft or purchase order can exist without an
+approval, and each approval can be used only once.
+
+<p align="center">
+  <img src="docs/database-app.png" alt="ER diagram of app.sqlite: sessions linked to requests, memory, audit_log, reports and approvals; approvals required by listing_drafts and purchase_orders" width="900">
+</p>
+
+**retail.duckdb: the shop data (read-only).** One cleaned `transactions` table. The business
+rules live in the `sales`, `returns` and `products` views, which all metrics are computed from.
+
+<p align="center">
+  <img src="docs/database-retail.png" alt="Diagram of retail.duckdb: transactions feeds the sales and returns views; sales feeds the products view; dataset_info holds the build facts" width="900">
+</p>
+
+**chainlit.sqlite: the web chat history.** This is Chainlit's own schema: users own threads,
+and threads own steps, elements and feedbacks. A web chat's thread id is stored in
+`sessions.chainlit_thread_id`, which is how a reopened chat finds its agent session.
+
+<p align="center">
+  <img src="docs/database-chainlit.png" alt="ER diagram of chainlit.sqlite: users, threads, steps, elements, feedbacks, and the cross-database link from sessions to threads" width="900">
+</p>
+
 ---
 
 ## 4. Quick start
