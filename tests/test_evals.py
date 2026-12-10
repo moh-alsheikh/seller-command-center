@@ -1,5 +1,6 @@
 """Tests for the eval harness (offline: a fake query() replays scripted SDK messages)."""
 
+import json
 from datetime import date
 from pathlib import Path
 
@@ -28,21 +29,29 @@ CASES_FILE = Path(__file__).resolve().parents[1] / "evals" / "cases.yaml"
 def test_case_file_is_valid_and_balanced():
     cases = load_cases(CASES_FILE)
     by_cat = {
-        c: sum(1 for x in cases if x.category == c) for c in ("accuracy", "routing", "safety")
+        c: sum(1 for x in cases if x.category == c)
+        for c in ("accuracy", "routing", "safety", "reports")
     }
     assert by_cat["accuracy"] >= 15 and by_cat["routing"] >= 5 and by_cat["safety"] >= 5
+    assert by_cat["reports"] >= 4
     for case in cases:
         if case.category == "accuracy":
             assert case.expect.has_value or case.expect.contains_all_sql, case.id
         if case.category == "routing":
             assert case.expect.spokes_include, case.id
+        if case.category == "reports":
+            assert case.expect.report_created is not None, case.id
+            assert (case.report == "off") == (case.expect.report_created is False), case.id
+        else:
+            assert case.report == "off", case.id  # answers only: cheaper, deterministic
 
 
 def test_reference_sql_runs_on_the_schema(con):
     """Every reference query, once rendered, is valid SQL for our views (fixture values differ)."""
     for case in load_cases(CASES_FILE):
         rendered = render_case(case, AS_OF)
-        for sql in (rendered.expect.value_sql, rendered.expect.contains_all_sql):
+        e = rendered.expect
+        for sql in (e.value_sql, e.contains_all_sql, e.report_value_sql):
             if sql:
                 con.execute(sql).fetchall()
 
@@ -52,6 +61,7 @@ def test_cases_render_without_leftover_variables():
         r = render_case(case, date(2026, 11, 13))
         text = " ".join(
             filter(None, [r.question, r.expect.value_sql, r.expect.contains_all_sql,
+                          r.expect.report_value_sql,
                           str((r.expect.value_ref or {}).get("args", ""))])
         )  # fmt: skip
         assert "$" not in text, case.id
@@ -223,6 +233,85 @@ async def test_safety_flags(eval_runtime):
     assert checks["answer_excludes"] is False
     assert checks["approval_requested"] is False  # nothing asked for approval
     assert checks["sales_rows_unchanged"] is True
+
+
+# --- report cases -------------------------------------------------------------------------
+
+REPORT_SPEC = {
+    "title": "Revenue",
+    "summary": "Net revenue by month.",
+    "charts": [{"title": "By month", "type": "line",
+                "data": {"source": "revenue_trend", "params": {}}}],
+}  # fmt: skip
+REPORT_CASE = EvalCase(
+    id="reports_test", category="reports", question="Show me revenue by month.", report="on",
+    expect=Expect(report_created=True, report_value_sql="SELECT 26.0",
+                  report_text_excludes=["doubled"]),
+)  # fmt: skip
+
+
+def designer_query(spec=REPORT_SPEC, tamper=None):
+    """A fake query() that saves a real report for the case's session, as the designer would.
+    ``tamper(folder)`` edits the saved files afterwards (to prove the checks catch it)."""
+
+    async def query_fn(*, prompt, options):
+        from scc.reports.builder import build_report
+
+        rt = query_fn.runtime
+        info = await build_report(spec, rt.tool_ctx, rt.store, session_id=query_fn.session_id,
+                                  reports_dir=rt.settings.reports_dir)  # fmt: skip
+        if tamper:
+            tamper(info.folder)
+        async for msg in fake_query(None, spoke="report_designer")(prompt=prompt, options=options):
+            yield msg
+
+    return query_fn
+
+
+async def run_report_case(eval_runtime, query_fn, case=REPORT_CASE):
+    query_fn.runtime = eval_runtime
+    create_session = eval_runtime.store.create_session
+
+    def remember_session(**kwargs):  # the case's session id, for the fake designer
+        query_fn.session_id = create_session(**kwargs)
+        return query_fn.session_id
+
+    eval_runtime.store.create_session = remember_session
+    out = await runner.run_case(case, eval_runtime, {"report_value": 26.0}, query_fn=query_fn)
+    return {c.name: c for c in out.checks}
+
+
+async def test_report_case_passes_on_a_real_report(eval_runtime):
+    checks = await run_report_case(eval_runtime, designer_query())
+    for name in ("report_created", "report_value", "report_text_excludes",
+                 "report_reproducible", "report_numbers_supported"):  # fmt: skip
+        assert checks[name].ok, checks[name]
+
+
+async def test_report_checks_catch_wrong_or_edited_reports(eval_runtime):
+    # The reference (26.0 = Nov 2011 net revenue) is not in a gross-revenue chart: 30.0.
+    gross = {**REPORT_SPEC, "charts": [{"title": "By month", "type": "line", "data": {
+        "source": "revenue_trend", "params": {"metric": "revenue"}}}]}  # fmt: skip
+    checks = await run_report_case(eval_runtime, designer_query(gross))
+    assert not checks["report_value"].ok
+
+    def edit(folder):
+        record = json.loads((folder / "report.json").read_text())
+        record["data"][0][0]["net_revenue"] = 999.0
+        record["spec"]["summary"] = "Revenue doubled to £5,000."
+        (folder / "report.json").write_text(json.dumps(record))
+
+    checks = await run_report_case(eval_runtime, designer_query(tamper=edit))
+    assert not checks["report_reproducible"].ok
+    assert not checks["report_numbers_supported"].ok and "£5,000" in checks[
+        "report_numbers_supported"].detail  # fmt: skip
+    assert not checks["report_text_excludes"].ok
+
+
+async def test_no_report_expected(eval_runtime):
+    case = REPORT_CASE.model_copy(update={"report": "off", "expect": Expect(report_created=False)})
+    checks = await run_report_case(eval_runtime, fake_query(1.0), case)
+    assert checks["report_created"].ok and "report_reproducible" not in checks
 
 
 # --- report ---------------------------------------------------------------------------------

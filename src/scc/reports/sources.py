@@ -33,6 +33,10 @@ class Dataset:
     y: list[str] = field(default_factory=list)  # empty for histograms (x is the measure)
     series: str | None = None
     origin: str = ""  # shown in the report's footer: the source name, or the SQL text
+    # For the key figures (figures.py). Set by curated sources only: for SQL, code can't
+    # know what a column means, so it never claims these.
+    additive: bool = False  # y values can be summed into a total (revenue yes, customers no)
+    compare: bool = False  # y = [this period, the same days one year earlier]
 
 
 # --------------------------------------------------------------------------------------------
@@ -85,6 +89,9 @@ def _labels(df: pd.DataFrame) -> list[str]:
 # --------------------------------------------------------------------------------------------
 
 METRICS = ("net_revenue", "revenue", "refunds", "orders", "customers", "units")
+# Metrics whose per-period (or per-country) values add up to the whole. "customers" is a
+# distinct count: someone who buys in two months is in both months' counts.
+ADDITIVE = frozenset(METRICS) - {"customers"}
 
 
 def revenue_trend(con, as_of: date, p: dict) -> Dataset:
@@ -99,7 +106,8 @@ def revenue_trend(con, as_of: date, p: dict) -> Dataset:
     df = revenue_summary(con, as_of, start=start, end=end, group_by=group_by, country=country)
     df = df.rename(columns={"period_or_group": "period"})[["period", metric]]
     if not p.get("compare_previous_year"):
-        return Dataset(df, "period", [metric], origin=f"revenue_trend ({metric})")
+        return Dataset(df, "period", [metric], origin=f"revenue_trend ({metric})",
+                       additive=metric in ADDITIVE)  # fmt: skip
 
     if group_by != "month":
         raise ToolInputError("compare_previous_year works with group_by='month' only.")
@@ -118,7 +126,8 @@ def revenue_trend(con, as_of: date, p: dict) -> Dataset:
         prev[["period", metric]].rename(columns={metric: previous_label}), on="period", how="left"
     )
     return Dataset(merged, "period", [current_label, previous_label],
-                   origin=f"revenue_trend ({metric}, vs previous year)")  # fmt: skip
+                   origin=f"revenue_trend ({metric}, vs previous year)",
+                   additive=metric in ADDITIVE, compare=True)  # fmt: skip
 
 
 def revenue_by_country(con, as_of: date, p: dict) -> Dataset:
@@ -132,8 +141,10 @@ def revenue_by_country(con, as_of: date, p: dict) -> Dataset:
     out = top[["country", metric]].copy()
     if not rest.empty:
         out.loc[len(out)] = ["Other", rest[metric].sum()]
+    # Top N plus "Other" covers every country, so a total is the whole shop's.
     return Dataset(out.reset_index(drop=True), "country", [metric],
-                   origin=f"revenue_by_country ({metric})")  # fmt: skip
+                   origin=f"revenue_by_country ({metric})",
+                   additive=metric in ADDITIVE)  # fmt: skip
 
 
 def top_products(con, as_of: date, p: dict) -> Dataset:
@@ -149,8 +160,9 @@ def top_products(con, as_of: date, p: dict) -> Dataset:
 def customer_segments(con, as_of: date, p: dict) -> Dataset:
     metric = _choice(p, "metric", ("customers", "revenue"), "customers")
     df = rfm.segment_summary(rfm.customer_rfm(con, as_of))
+    # Each customer is in exactly one segment, so the segments add up to the whole.
     return Dataset(df[["segment", metric]], "segment", [metric],
-                   origin=f"customer_segments ({metric})")  # fmt: skip
+                   origin=f"customer_segments ({metric})", additive=True)  # fmt: skip
 
 
 def product_trend(con, as_of: date, p: dict) -> Dataset:
@@ -162,7 +174,7 @@ def product_trend(con, as_of: date, p: dict) -> Dataset:
     freq = _choice(p, "group_by", ("month", "week"), "month")
     df = forecast.demand_history(con, as_of, stock_code=code, freq=freq, start=_date(p, "start"))
     return Dataset(df[["period", metric]], "period", [metric],
-                   origin=f"product_trend ({code}, {metric})")  # fmt: skip
+                   origin=f"product_trend ({code}, {metric})", additive=True)  # fmt: skip
 
 
 def demand_forecast(con, as_of: date, p: dict) -> Dataset:
@@ -183,7 +195,8 @@ def price_points(con, as_of: date, p: dict) -> Dataset:
     check_product(con, code)
     df = pricing.price_points(con, as_of, code, start=_date(p, "start"))
     df["price"] = [f"£{v:.2f}" for v in df["price"]]
-    return Dataset(df[["price", "units"]], "price", ["units"], origin=f"price_points ({code})")
+    return Dataset(df[["price", "units"]], "price", ["units"], origin=f"price_points ({code})",
+                   additive=True)  # fmt: skip
 
 
 def order_value_distribution(con, as_of: date, p: dict) -> Dataset:

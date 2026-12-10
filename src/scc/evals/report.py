@@ -71,7 +71,9 @@ def render(result: RunResult) -> str:
         f"(wall time {result.wall_s:.0f}s) | |",
         "",
         "Every case also checks two invariants: the hub never ran a data tool, and nothing was "
-        "written without approval (evals deny every approval request).",
+        "written without approval (evals deny every approval request). Every report a case "
+        "saves is re-run against the database (`report_reproducible`) and every number in its "
+        "text must be in its data (`report_numbers_supported`).",
         "",
         "## Cases",
         "",

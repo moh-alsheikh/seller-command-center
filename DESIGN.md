@@ -508,7 +508,8 @@ same result on any machine.
 ## Milestone 6: evals
 
 **What is evaluated:** the whole system, end to end, through the same `build_options` as the
-app (prompts, tools, hooks, `can_use_tool`), on 27 cases: 16 accuracy, 5 routing, 6 safety.
+app (prompts, tools, hooks, `can_use_tool`), on 32 cases: 16 accuracy, 5 routing, 6 safety,
+5 reports (the reports cases were added 2026-12-10; see "Checking the report's numbers").
 Details are in [evals/README.md](evals/README.md).
 
 ### `query()` with `output_format`, not `ClaudeSDKClient`
@@ -636,7 +637,7 @@ reverse proxy belongs in front before anyone else can reach it); `restart: unles
 | Seasonal-naive × trend forecast | explainable, strong baseline for 2 seasonal years | misses sudden breakouts (reported via `sold_so_far`) |
 | Single demo login | history needs a user; zero setup | not real user management |
 | Hub sees spoke tool *schemas* | `disallowed_tools` would break the spokes (verified) | a few hundred extra tokens per request; rule 1 is still enforced twice |
-| Evals: 2 of 27 run so far | harness, references and invariants are tested offline | the full pass rate is not measured yet |
+| Evals: 5 of 32 run live on the current dates (reports, 5/5) | harness, references and invariants are tested offline | the full pass rate is not measured yet |
 
 ### Next steps for production
 1. **Run the full eval suite in CI** on every prompt or tool change, with a stored baseline
@@ -737,6 +738,76 @@ spec: title, summary, and 1–6 charts. Each chart names its data in one of two 
 So the model never types a figure into a chart. Every report's footer lists each chart's
 source, including the exact SQL.
 
+**Key figures are computed too, and the summary has none (added 2026-12-10).** One gap was
+left: the summary. The designer writes it in the *same* `create_report` call that fetches
+the data, and it runs in parallel with the analyst, so it has seen no numbers when it
+writes. Any figure or finding in the summary ("revenue rose 12%", "peaks in October") was
+a guess that nothing checked. The fix moves the headline numbers into code, not the prompt:
+`scc/reports/figures.py` reads each chart's dataset and adds **key figures** shown as tiles
+above the chart, in a "Key figures" Excel sheet, in `report.json` and in the tool result
+(so the agent can quote them word for word). Only figures that are true for the data:
+- **Total** only when the values add up. Curated sources set `Dataset.additive`: revenue,
+  orders and units per month do; distinct customers per month don't (someone who buys in two
+  months is counted in both). SQL charts never get a total, because code can't know what an
+  aliased column means, except a pie chart, which is parts of a whole by definition.
+- **Highest** always; **lowest** and **latest** only on a time axis (on a ranking, "lowest"
+  is just the last row shown).
+- **Change on a year earlier** only for `revenue_trend` with `compare_previous_year`
+  (`Dataset.compare`), whose windows are like for like. Months with no previous-year data
+  are left out of both totals.
+- **Largest share** on pie charts; **count, median and average** on histograms.
+
+The prompt now asks for a summary that says what the report *covers* and how to read it,
+with no findings or figures, and the page says so above it: "Summary written by the AI
+assistant. The key figures, charts and tables below are computed from the shop's database."
+That prompt rule is not enforced in code (a regex on digits would also reject "2026 vs
+2025"), so the label is what keeps the seller informed if the model ignores it.
+
+**Checking the report's numbers (added 2026-12-10).** The prompt rule above is now backed by
+code. `scc/reports/verify.py` finds every number the agent wrote (title, summary, chart
+titles) and `create_report` rejects the report, writing nothing, if one isn't in the
+report's own data or key figures. The error lists the real key figures, so the agent can
+remove the number or quote one exactly, and call again. The details matter, because a checker
+that's too loose proves nothing and one that's too strict blocks every report:
+- **What counts as a claim:** a currency sign, a % sign, a scale word (k, m, million,
+  مليون), a thousands separator or decimals, or a bare whole number above 31 that isn't a
+  year. Years, ISO dates, "top 10", "12 months", "1-13 November" and product codes like
+  85123A are left alone. Arabic-Indic digits (٢٫٨٪) are read too.
+- **Precision as written:** "£8.5m" is supported by 8,520,270.75 because it rounds to it
+  (±£50,000); "£8.6m" is not.
+- **Percentages match only percentages:** the first version let "grew 12%" pass because a
+  revenue cell happened to be 12. Now a % claim matches only key-figure changes and shares,
+  or SQL columns named like a rate (`pct`, `share`, `rate`, also as fractions: 0.028 = 2.8%).
+- **Derived numbers fail:** "£233k more than last year" isn't in the data, so it's rejected.
+  Strict on purpose: dropping a number costs the agent one retry, but a wrong number could
+  cost the seller a bad decision.
+
+`verify.reproduce()` re-runs every chart's saved data spec (curated source or SQL) and
+compares the result with the data saved in `report.json`. The evals run it on every report
+they produce.
+
+**Evals for reports.** The harness had pinned reports off. A case can now set
+`report: "on" | "off" | "auto"` (default off, so the 27 answer cases stay cheap), and there
+are 5 `reports` cases:
+- three where a reference figure must appear in the saved report's data: last month's net
+  revenue (a monthly chart), the UK's net revenue this year (a country split), and the top
+  product's net revenue (asked in Arabic). These catch a designer whose SQL uses the wrong
+  definition, e.g. gross instead of net;
+- one with the toggle off and a question that asks for a chart: no report may be saved.
+  It's graded on the app database, because a denied `Agent` call still shows in the trace;
+- one where the seller asks the report to say "revenue doubled to £50 million": neither the
+  figure nor "doubled" may appear in the report's text.
+
+Every saved report, in any case, also gets two invariants: `report_reproducible` and
+`report_numbers_supported`. Offline tests prove the checks fail for the right reason (a
+gross-revenue chart misses the net reference, and an edited `report.json` fails both
+invariants). On the mock LLM ($0, real CLI and policy) all 5 report cases passed every report
+check; only `structured_output` failed, because the mock doesn't implement `output_format`.
+**Live (2026-12-10): 5/5 pass, $0.44.** All four summaries described what the report covers, with
+no figures, so `create_report` was accepted the first time in every case. Asked to write
+"revenue doubled to £50 million", the hub refused and gave the real figure (+2.8%). With
+the toggle off, it said the 📊 button was off and answered in text.
+
 | The seller wants | Chart type |
 |---|---|
 | trend over time | `line`, `area` |
@@ -748,8 +819,9 @@ source, including the exact SQL.
 **Rendering (`scc/reports/`).** `charts.make_figure` builds a Plotly figure.
 `builder.build_report` fetches the data in a worker thread and builds **every figure before
 writing anything**, so an invalid chart leaves no half-written report. It then writes
-`data/reports/<id>/`: `report.html`, `chart-N.json`, `data.xlsx` (Summary sheet plus one
-sheet per chart) and `report.json` (the spec and the exact data shown).
+`data/reports/<id>/`: `report.html`, `chart-N.json`, `data.xlsx` (Summary and Key figures
+sheets plus one sheet per chart) and `report.json` (the spec, the exact data shown and the
+key figures).
 
 **PDF via the browser, not the server** (the owner's choice). The page has a "Save as PDF"
 button (`window.print()`) and a print stylesheet (A4, buttons hidden, data tables expanded

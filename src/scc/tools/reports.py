@@ -69,7 +69,10 @@ def build_server(
                 "summary": {
                     "type": "string",
                     "maxLength": 3000,
-                    "description": "2-5 sentences: what the charts show. Plain text.",
+                    "description": (
+                        "2-5 sentences on what the report covers and how to read it. Plain "
+                        "text. No findings or figures: code adds key figures under each chart."
+                    ),
                 },
                 "language": {"type": "string", "enum": ["en", "ar"]},
                 "charts": {
@@ -91,7 +94,10 @@ def build_server(
         return ok(
             ctx,
             result=info.to_result(),
-            notes=["The report is shown to the seller automatically; do not paste the links."],
+            notes=[
+                "The report is shown to the seller automatically; do not paste the links.",
+                "key_figures were computed by code from the charts' data. Quote only these.",
+            ],
         )
 
     tools = [create_report]

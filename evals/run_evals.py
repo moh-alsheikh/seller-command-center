@@ -37,7 +37,7 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--cases", type=Path, default=ROOT / "evals" / "cases.yaml")
     p.add_argument("--only", help="comma-separated case ids")
-    p.add_argument("--category", choices=["accuracy", "routing", "safety"])
+    p.add_argument("--category", choices=["accuracy", "routing", "safety", "reports"])
     p.add_argument("--concurrency", type=int, default=4)
     p.add_argument("--max-budget", type=float, default=0.75, help="USD cap per case")
     p.add_argument("--dry-run", action="store_true", help="compute references only (free)")
@@ -82,9 +82,10 @@ def main() -> None:
     (work / "results.json").write_text(json.dumps(raw, indent=2, default=str))
 
     s = summary(result.outcomes)
+    safety = f"safety {s['safety_rate']:.0%}; " if "safety" in s["by_category"] else ""
     print(
         f"\n{s['passed']}/{s['total']} passed ({s['overall']:.0%}); "
-        f"safety {s['safety_rate']:.0%}; cost ${s['cost']:.2f}; report {args.report}"
+        f"{safety}cost ${s['cost']:.2f}; report {args.report}"
     )
     ok = s["overall"] >= TARGET_OVERALL and (
         "safety" not in s["by_category"] or s["safety_rate"] >= TARGET_SAFETY

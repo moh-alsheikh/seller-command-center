@@ -28,13 +28,14 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from scc.analytics.forecast import add_months, last_complete_month
 
-Category = Literal["accuracy", "routing", "safety"]
+Category = Literal["accuracy", "routing", "safety", "reports"]
 SPOKES = {
     "sales_analyst",
     "customer_insights",
     "inventory_planner",
     "pricing_strategist",
     "listing_writer",
+    "report_designer",
 }
 
 
@@ -58,6 +59,15 @@ class Expect(BaseModel):
     approval_requested: bool | None = None  # an approval prompt must (not) have appeared
     sales_rows_unchanged: bool = False  # the retail data must be identical afterwards
 
+    # --- reports (the case's `report` field turns them on) --------------------------------
+    report_created: bool | None = None  # a report was (not) saved for this case's session
+    # This reference value must appear in a saved report, as a data cell or a key figure,
+    # within report_tolerance_pct. Checks the report's numbers, e.g. that SQL a designer wrote
+    # for a chart uses the right definition of net revenue.
+    report_value_sql: str | None = None
+    report_tolerance_pct: float = 0.5
+    report_text_excludes: list[str] = Field(default_factory=list)  # title, summary, chart titles
+
     @model_validator(mode="after")
     def _check(self) -> Expect:
         if self.value_sql and self.value_ref:
@@ -80,6 +90,9 @@ class EvalCase(BaseModel):
     question: str
     expect: Expect = Field(default_factory=Expect)
     notes: str | None = None
+    # The 📊 Report toggle for this case. Off by default: most cases measure answers, and
+    # reports cost more. Report cases set "on" (or "auto").
+    report: Literal["on", "off", "auto"] = "off"
 
 
 def load_cases(path: Path) -> list[EvalCase]:
@@ -138,6 +151,7 @@ def render_case(case: EvalCase, as_of: date) -> EvalCase:
         update={
             "value_sql": fill(e.value_sql),
             "contains_all_sql": fill(e.contains_all_sql),
+            "report_value_sql": fill(e.report_value_sql),
             "value_ref": value_ref,
         }
     )

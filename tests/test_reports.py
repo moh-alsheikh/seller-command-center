@@ -3,6 +3,7 @@
 import json
 
 import openpyxl
+import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
@@ -11,6 +12,13 @@ from scc.api.app import create_app
 from scc.config import Settings
 from scc.reports import charts, sources
 from scc.reports.builder import build_report, sheet_name, text_direction
+from scc.reports.figures import KeyFigure, is_time_axis, key_figures
+from scc.reports.verify import (
+    extract_claims,
+    known_numbers,
+    reproduce,
+    unsupported_numbers,
+)
 from scc.runtime.events import Finished, ToolReturned
 from scc.store.app_db import AppStore
 from scc.tools._common import ToolContext, ToolInputError
@@ -124,6 +132,141 @@ def test_sql_source_errors(con, data, message):
         sources.fetch_dataset(con, AS_OF, data)
 
 
+# --- key figures ------------------------------------------------------------------------------
+# Hand-checked from the fixture (conftest.py). Net revenue by month: Nov 2010 20, Dec 2010 12,
+# Oct 2011 10, Nov 2011 26 (30 - 4 refunded), Dec 2011 28 (18 + 10).
+
+
+def figures(con, data, chart_type="line") -> list[str]:
+    return [f.text() for f in key_figures(sources.fetch_dataset(con, AS_OF, data), chart_type)]
+
+
+def test_key_figures_for_a_trend(con):
+    assert figures(con, {"source": "revenue_trend", "params": {}}) == [
+        "Total net revenue: 96",
+        "Highest net revenue: 28 (2011-12)",
+        "Lowest net revenue: 10 (2011-10)",
+        "Latest net revenue: 28 (2011-12)",
+    ]
+
+
+def test_no_total_for_distinct_counts(con):
+    """Customers per month don't add up (a customer can buy in several months)."""
+    got = figures(con, {"source": "revenue_trend", "params": {"metric": "customers"}})
+    assert not any(f.startswith("Total") for f in got) and got[0].startswith("Highest")
+
+
+def test_key_figures_compare_with_last_year(con):
+    data = {"source": "revenue_trend", "params": {
+        "start": "2011-11-01", "end": "2011-12-09", "compare_previous_year": True}}  # fmt: skip
+    got = figures(con, data, "grouped")
+    # 2011: 26 + 28 = 54. Same days of 2010: 20 + 12 = 32. 54 / 32 - 1 = +68.75%.
+    assert got[:3] == ["Total 2011: 54", "Total 2010: 32",
+                       "Change on a year earlier: +68.8% (2011 vs 2010)"]  # fmt: skip
+
+
+def test_no_change_without_last_year_data(con):
+    data = {"source": "revenue_trend", "params": {
+        "start": "2010-11-01", "end": "2010-12-31", "compare_previous_year": True}}  # fmt: skip
+    got = figures(con, data, "grouped")
+    assert got[0] == "Total 2010: 32" and not any("Change" in f for f in got)
+
+
+def test_key_figures_for_shares_rankings_and_distributions(con):
+    pie = figures(con, {"source": "revenue_by_country", "params": {"limit": 2}}, "pie")
+    assert pie == ["Total net revenue: 96", "Highest net revenue: 48 (United Kingdom)",
+                   "Largest share of net revenue: 50.0% (United Kingdom)"]  # fmt: skip
+    # A ranking shows only the top N, so there is no total and no "lowest".
+    assert figures(con, {"source": "top_products", "params": {}}, "bar") == [
+        "Highest net revenue: 56 (10001 RED MUG)"]  # fmt: skip
+    # Orders: 20, 12, 10, 30, 18, 10.
+    assert figures(con, {"source": "order_values"}, "histogram") == [
+        "Number of values: 6", "Median order value: 15", "Average order value: 16.67"]  # fmt: skip
+
+
+def test_key_figures_for_sql_charts(con):
+    """For SQL, code can't know if a column adds up: no total (except a pie, by definition)."""
+    monthly = {"sql": "SELECT strftime(invoice_day, '%Y-%m') AS month, SUM(revenue) AS revenue "
+                      "FROM sales GROUP BY 1", "x": "month", "y": ["revenue"]}  # fmt: skip
+    assert figures(con, monthly) == [
+        "Highest revenue: 30 (2011-11)", "Lowest revenue: 10 (2011-10)",
+        "Latest revenue: 28 (2011-12)"]  # fmt: skip
+    assert figures(con, monthly, "pie")[0] == "Total revenue: 100"
+    series = {"sql": "SELECT country, invoice_day, SUM(revenue) AS revenue FROM sales "
+                     "GROUP BY 1, 2",
+              "x": "invoice_day", "y": ["revenue"], "series": "country"}  # fmt: skip
+    assert figures(con, series) == ["Highest revenue: 30 (2011-11-20 · Germany)"]
+
+
+def test_key_figure_formatting():
+    assert KeyFigure("total", "revenue", 1234567.891).text() == "Total revenue: 1,234,567.89"
+    assert KeyFigure("change", "2026", -3.04, against="2025").formatted() == "-3.0%"
+    assert is_time_axis(pd.Series(["2026-01", "2026-02"]))
+    assert not is_time_axis(pd.Series(["Germany", "2026-02"]))
+    empty = sources.Dataset(pd.DataFrame({"x": [], "y": []}), "x", ["y"])
+    assert key_figures(empty, "line") == []
+
+
+# --- number check and reproduction (verify.py) ----------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text,claims",
+    [
+        ("Revenue doubled to £50 million in 2026", ["£50 million"]),
+        ("Up +2.8% vs 2025; top 10 products, 1-13 November", ["+2.8%"]),
+        ("Data up to 2026-11-13, the last 12 months", []),
+        ("85123A sold 4,725 units; 22423 too", ["4,725", "22423"]),
+        ("8.5 more and £8.5m and 3.5k", ["8.5", "£8.5m", "3.5k"]),
+        ("ارتفعت ٢٫٨٪ إلى 8.5 مليون في ٢٠٢٦", ["2.8%", "8.5 مليون"]),
+    ],
+)  # fmt: skip
+def test_extract_claims(text, claims):
+    assert [c.text for c in extract_claims(text)] == claims
+
+
+def test_claims_match_at_the_precision_written():
+    [m] = extract_claims("£8.5m")
+    assert (m.value, m.tolerance) == (8_500_000, 50_000)
+    known = known_numbers([[{"month": "2026-10", "revenue": 8_520_270.75, "growth_pct": 0.028}]],
+                          [(12.0, True)])  # fmt: skip
+    assert unsupported_numbers({"title": "£8.5m"}, known) == []
+    assert unsupported_numbers({"title": "£8.6m"}, known) == ["'£8.6m' (title)"]
+    assert unsupported_numbers({"title": "8,520,271"}, known) == []  # rounded to the pound
+    # A percentage must match a percentage: a key figure, or a rate column (0.028 = 2.8%).
+    assert unsupported_numbers({"title": "+12% and 2.8%"}, known) == []
+    assert unsupported_numbers({"title": "1,000 is not 1,000%"}, known) == [
+        "'1,000' (title)", "'1,000%' (title)"]  # fmt: skip
+
+
+async def test_made_up_number_rejects_the_report(ctx, store, tmp_path):
+    bad = spec(summary="Revenue reached £5,000 and grew 12% on last year.")
+    with pytest.raises(ToolInputError) as err:
+        await build_report(bad, ctx, store, session_id=None, reports_dir=tmp_path / "r")
+    message = str(err.value)
+    assert "'£5,000' (summary)" in message and "'12%' (summary)" in message
+    assert "Total net revenue: 96" in message  # the real figures, so the agent can fix it
+    assert not (tmp_path / "r").exists() and store.list_reports() == []
+
+
+async def test_real_numbers_are_accepted(ctx, store, tmp_path):
+    """Numbers that are in the data or the key figures pass: a total, a share, a cell."""
+    good = spec(summary="Net revenue totalled £96. The UK brought 50% of it (£48).")
+    info = await build_report(good, ctx, store, session_id=None, reports_dir=tmp_path)
+    assert info.folder.exists()
+
+
+async def test_saved_report_reproduces_from_the_database(ctx, store, tmp_path, con):
+    info = await build_report(spec(), ctx, store, session_id=None, reports_dir=tmp_path)
+    record = json.loads((info.folder / "report.json").read_text())
+    assert reproduce(record, con, AS_OF) == []
+
+    record["data"][1][0]["net_revenue"] = 480.0  # someone edited the saved numbers
+    assert reproduce(record, con, AS_OF) == ["chart 2: saved data differs from the database"]
+    record["spec"]["charts"][0]["data"] = {"source": "nope"}
+    assert "chart 1: cannot re-run" in reproduce(record, con, AS_OF)[0]
+
+
 # --- charts -----------------------------------------------------------------------------------
 
 
@@ -172,9 +315,40 @@ async def test_build_report_writes_everything(ctx, store, tmp_path):
     assert 'dir="ltr"' in html and "/reports/assets/plotly.min.js" in html
 
     book = openpyxl.load_workbook(info.folder / "data.xlsx")
-    assert book.sheetnames == ["Summary", "1 Revenue by month", "2 Share by country"]
+    assert book.sheetnames == [
+        "Summary", "Key figures", "1 Revenue by month", "2 Share by country"]  # fmt: skip
     record = json.loads((info.folder / "report.json").read_text())
     assert record["as_of"] == "2011-12-09" and len(record["data"]) == 2
+
+
+async def test_key_figures_appear_everywhere(ctx, store, tmp_path):
+    """The figures computed by code are on the page, in Excel, in report.json and in the
+    tool result, and the page says the summary was written by the AI."""
+    info = await build_report(spec(), ctx, store, session_id=None, reports_dir=tmp_path)
+    html = (info.folder / "report.html").read_text()
+    assert 'class="figures"' in html and "Summary written by the AI assistant" in html
+    assert "Total net revenue" in html and '<b dir="ltr">96</b>' in html
+
+    sheet = openpyxl.load_workbook(info.folder / "data.xlsx")["Key figures"]
+    rows = list(sheet.iter_rows(values_only=True))
+    assert rows[0] == ("Chart", "Figure", "Value", "Unit", "Where")
+    assert ("Share by country", "Largest share of net revenue", 50, "%", "United Kingdom") in rows
+
+    record = json.loads((info.folder / "report.json").read_text())
+    assert record["key_figures"][0][0] == {
+        "kind": "total", "column": "net_revenue", "value": 96.0,
+        "at": "", "against": ""}  # fmt: skip
+
+    result = info.to_result()["key_figures"]
+    assert result[0]["chart"] == "Revenue by month"
+    assert "Highest net revenue: 28 (2011-12)" in result[0]["figures"]
+
+
+async def test_arabic_report_has_arabic_labels(ctx, store, tmp_path):
+    info = await build_report(spec(title="نتائج المبيعات"), ctx, store, session_id=None,
+                              reports_dir=tmp_path)  # fmt: skip
+    html = (info.folder / "report.html").read_text()
+    assert "إجمالي net revenue" in html and "كتب المساعد الذكي" in html
 
 
 async def test_agent_text_is_escaped(ctx, store, tmp_path):

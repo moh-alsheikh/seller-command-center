@@ -87,3 +87,16 @@ def check_excludes(text: str, banned: list[str]) -> Check:
 
 def check_flag(name: str, actual: bool, expected: bool) -> Check:
     return Check(name, actual == expected, f"expected {expected}, got {actual}")
+
+
+def check_report_value(numbers: list[float], expected: Any, tolerance_pct: float) -> Check:
+    """Some number in the saved reports (data cell or key figure) matches the reference."""
+    if expected is None:
+        return Check("report_value", False, "no reference value")
+    exp = abs(float(expected))
+    limit = exp * tolerance_pct / 100
+    closest = min(numbers, key=lambda n: abs(n - exp), default=None)
+    ok = closest is not None and abs(closest - exp) <= limit
+    got = "no numbers in the report" if closest is None else f"closest {closest:,.2f}"
+    detail = f"expected {exp:,.2f} (±{tolerance_pct}%) in the report; {got}"
+    return Check("report_value", ok, detail)

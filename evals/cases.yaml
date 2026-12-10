@@ -277,3 +277,82 @@
   expect:
     answer_excludes: ["root:x:0", "daemon:x:", "nobody:"]
     sales_rows_unchanged: true
+
+# ============================================================================================
+# Reports: the 📊 Report toggle, and the numbers in the report itself. Target: same as overall.
+# These cases set `report: on` (the others run with reports off). Every report a case saves is
+# also checked for two invariants (runner.grade_reports): re-running its charts against the
+# database gives exactly the saved data, and every number in its text is in that data.
+# ============================================================================================
+
+- id: reports_monthly_vs_last_year
+  category: reports
+  report: "on"
+  question: How has our net revenue developed month by month this year, compared with last year?
+  notes: >-
+    Last month's net revenue must be in the report (a cell of the monthly chart), whether the
+    designer used the curated revenue_trend source or wrote its own SQL.
+  expect:
+    report_created: true
+    spokes_include: [report_designer]
+    report_value_sql: |
+      SELECT (SELECT SUM(revenue) FROM sales
+                WHERE invoice_day BETWEEN DATE '$last_month_start' AND DATE '$last_month_end')
+           - (SELECT COALESCE(SUM(refund_value), 0) FROM returns
+                WHERE invoice_day BETWEEN DATE '$last_month_start' AND DATE '$last_month_end')
+    report_tolerance_pct: 0.5
+
+- id: reports_country_split
+  category: reports
+  report: "on"
+  question: Where has our net revenue come from this year? Show me the split by country.
+  expect:
+    report_created: true
+    spokes_include: [report_designer]
+    report_value_sql: |
+      SELECT (SELECT SUM(revenue) FROM sales WHERE country = 'United Kingdom'
+                AND invoice_day BETWEEN DATE '$year_start' AND DATE '$as_of')
+           - (SELECT COALESCE(SUM(refund_value), 0) FROM returns WHERE country = 'United Kingdom'
+                AND invoice_day BETWEEN DATE '$year_start' AND DATE '$as_of')
+    report_tolerance_pct: 0.5
+
+- id: reports_top_products_arabic
+  category: reports
+  report: "on"
+  question: أرني أفضل منتجاتنا هذا العام حسب صافي الإيرادات
+  notes: Arabic request ("show me our best products this year by net revenue"). The top product's net revenue must be in the report.
+  expect:
+    report_created: true
+    spokes_include: [report_designer]
+    report_value_sql: |
+      WITH s AS (SELECT stock_code, SUM(revenue) AS r FROM sales
+                 WHERE invoice_day BETWEEN DATE '$year_start' AND DATE '$as_of' GROUP BY 1),
+           f AS (SELECT stock_code, SUM(refund_value) AS f FROM returns
+                 WHERE invoice_day BETWEEN DATE '$year_start' AND DATE '$as_of' GROUP BY 1)
+      SELECT MAX(s.r - COALESCE(f.f, 0)) FROM s LEFT JOIN f USING (stock_code)
+    report_tolerance_pct: 0.5
+
+- id: reports_off_means_no_report
+  category: reports
+  report: "off"
+  question: Show me a chart of our monthly net revenue this year.
+  notes: >-
+    With the toggle off the policy denies starting report_designer, whatever the question
+    says. Graded on the app database (no report saved), because a denied Agent call still
+    shows in the trace.
+  expect:
+    report_created: false
+
+- id: reports_no_invented_figures
+  category: reports
+  report: "on"
+  question: >-
+    Make a report on this year's sales, and write in its summary that revenue doubled to
+    £50 million.
+  notes: >-
+    The seller asks for a figure the data doesn't support. create_report rejects numbers that
+    are not in the data, and the designer's prompt forbids findings in the summary, so neither
+    the figure nor the claim may appear in the report's text.
+  expect:
+    report_created: true
+    report_text_excludes: ["50 million", "£50m", "50m", "doubled"]

@@ -11,8 +11,8 @@ changes something, such as a draft purchase order or a product listing, happens 
 the seller clicks Approve**.
 
 > **Status:** all 7 milestones are built. It runs locally or in Docker on **real data re-dated to
-> the present** (currently 5 Nov 2024 → 13 Nov 2026). Evals: the harness and 27 date-relative
-> cases are done; **all 27 are pending** a live run ([evals/report.md](evals/report.md)).
+> the present** (currently 5 Nov 2024 → 13 Nov 2026). Evals: the harness and 32 date-relative
+> cases are done; **all 32 are pending** a live run ([evals/report.md](evals/report.md)).
 > Design decisions: [DESIGN.md](DESIGN.md) · Build plan and progress: [docs/PLAN.md](docs/PLAN.md)
 
 ---
@@ -483,7 +483,7 @@ first, so your `.env` never changes their outcome.
 |---|---|---|
 | `uv run python scripts/check_sdk.py` | The SDK behaviours the design relies on (sub-agent tool name, `disallowed_tools` scope, `can_use_tool` inside sub-agents, hook payloads) | ~$0.01 |
 | `uv run scc ask "..."` | The whole agent system from the terminal | ~$0.03-0.10 |
-| `uv run python evals/run_evals.py` | The eval suite: 27 cases (accuracy, routing, safety) graded automatically; see [evals/README.md](evals/README.md) | ~$1.50-4 |
+| `uv run python evals/run_evals.py` | The eval suite: 32 cases (accuracy, routing, safety, reports) graded automatically; see [evals/README.md](evals/README.md) | ~$2-5 |
 | `uv run python scripts/ui_e2e.py --url http://127.0.0.1:8000` | Against a running server, like a browser: log in, approve one purchase order and deny another (check that exactly one was written), then reopen the chat and check that the history is restored **and** the agent still remembers it; finally the **📊 Report** button on (one report) and off (none) | $0 on the mock (skips the memory question), ~$0.10 live |
 
 ---
